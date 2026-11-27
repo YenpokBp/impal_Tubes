@@ -2,7 +2,7 @@
 import Recipe from '../models/Recipe.js'
 import Preference from '../models/Preference.js'
 import Ingredient from '../models/Ingredient.js'
-import { generateRecipeWithGemini } from '../services/geminiService.js'
+import { generateRecipeWithCloudflare } from '../services/cloudflareService.js'
 import { DIET_OPTIONS, ALLERGY_OPTIONS } from '../config/options.js'
 
 // FR-07: disclaimer wajib tampil di setiap hasil resep
@@ -51,7 +51,7 @@ export async function generateRecipe(req, res) {
 
   // 3) Minta AI membuat resep (sudah divalidasi bentuk JSON-nya di dalam fungsi ini).
   //    Kalau gagal, fungsi melempar error dengan pesan jelas -> ditangani app.js
-  const recipe = await generateRecipeWithGemini({ ingredients: found, diet, allergies })
+  const recipe = await generateRecipeWithCloudflare({ ingredients: found, diet, allergies })
   recipe.disclaimer_text = DISCLAIMER
 
   // 4) Simpan ke riwayat lalu kirim resep lengkap ke frontend

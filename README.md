@@ -1,6 +1,6 @@
 # Smart Recipe Generator
 
-Aplikasi web yang membuat resep dari bahan makanan yang ada di rumah, memakai AI (Google Gemini),
+Aplikasi web yang membuat resep dari bahan makanan yang ada di rumah, memakai AI Cloudflare Workers AI (model Llama),
 dengan memperhatikan preferensi diet dan alergi pengguna. Dibuat berdasarkan dokumen SKPL Kelompok 1.
 
 ## 1. Teknologi
@@ -11,7 +11,7 @@ dengan memperhatikan preferensi diet dan alergi pengguna. Dibuat berdasarkan dok
 | Backend | Node.js + Express 5, pola MVC sederhana, REST API (JSON) |
 | Database | MySQL 8 (library `mysql2`, query SQL biasa berparameter, tanpa ORM) |
 | Autentikasi | JWT (`jsonwebtoken`), password di-hash bcrypt (`bcryptjs`), Google Identity Services + `google-auth-library` |
-| AI | Google Gemini API (dipanggil dari backend dengan `fetch` bawaan Node) |
+| AI | Cloudflare Workers AI (Llama, dipanggil dari backend dengan `fetch` bawaan Node) |
 
 Catatan: `bcryptjs` adalah bcrypt versi JavaScript murni (algoritma sama, hash sama). Dipilih agar instalasi di Windows
 tidak perlu compiler C++.
@@ -38,7 +38,7 @@ tidak perlu compiler C++.
 │       ├── controllers/      Auth, User, Ingredient, Recipe, Admin (logika)
 │       ├── routes/           daftar endpoint
 │       ├── middlewares/      authMiddleware (login), adminMiddleware (role Admin)
-│       └── services/geminiService.js   prompt + panggil Gemini + validasi JSON
+│       └── services/cloudflareService.js   prompt + panggil Llama + validasi JSON
 ├── database/
 │   ├── schema.sql                          struktur lengkap (instalasi BARU)
 │   ├── migrations/001_sesuaikan_dengan_skpl.sql   upgrade dari database LAMA
@@ -63,7 +63,7 @@ Pilih **salah satu**.
 mysql -u root -p < database/schema.sql
 ```
 
-**B. Sudah punya database lama (`smart_recipe_db` dari `smart_recipe_db.sql`)** — data lama dipertahankan
+**B. Sudah punya database lama (`smart_recipe_db` dari `database/smart_recipe_db_original.sql`)** — data lama dipertahankan
 
 ```bash
 mysql -u root -p smart_recipe_db < database/migrations/001_sesuaikan_dengan_skpl.sql
@@ -98,7 +98,7 @@ Isi `backend/.env`:
 | `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME` | koneksi MySQL |
 | `JWT_SECRET` | teks acak minimal 32 karakter. Buat dengan: `node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"` |
 | `GOOGLE_CLIENT_ID` | lihat bagian 8 |
-| `GEMINI_API_KEY`, `GEMINI_MODEL` | lihat bagian 9 |
+| `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_MODEL` | lihat bagian 9 |
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ADMIN_NAME` | akun Admin awal (hanya dipakai script `seed:admin`) |
 
 **Frontend**
@@ -142,16 +142,29 @@ Server backend menolak berjalan kalau `JWT_SECRET` kosong/pendek (supaya token t
 
 Tanpa Client ID, form email-password tetap berfungsi; tombol Google tidak tampil.
 
-## 9. Mendapatkan Gemini API Key
+## 9. Mengaktifkan Cloudflare Workers AI (Llama)
 
-1. Buka https://aistudio.google.com/apikey dan login dengan akun Google.
-2. Klik **Create API key**, salin ke `GEMINI_API_KEY` di `backend/.env`.
-3. `GEMINI_MODEL` default `gemini-2.5-flash`. Kalau Google menghentikan model itu, ganti dengan model Flash yang lebih baru
-   dari daftar di dokumentasi Gemini API.
-4. Restart backend.
+1. Buat/login ke akun di https://dash.cloudflare.com.
+2. Buka bagian **Workers AI** lalu pilih **Use REST API**.
+3. Buat **Workers AI API Token**. Jika membuat token sendiri, berikan permission `Workers AI - Read` dan `Workers AI - Edit` sesuai petunjuk Cloudflare.
+4. Salin **Account ID** dan API Token ke `backend/.env`:
 
-Kunci hanya ada di backend. Kalau kosong, endpoint generate menjawab pesan jelas
-"GEMINI_API_KEY kosong" (HTTP 503), bukan resep palsu.
+   ```env
+   CLOUDFLARE_ACCOUNT_ID=account_id_kamu
+   CLOUDFLARE_API_TOKEN=token_kamu
+   CLOUDFLARE_MODEL=@cf/meta/llama-3.3-70b-instruct-fp8-fast
+   ```
+
+5. Restart backend. Model default yang digunakan adalah Llama 3.3 70B Instruct Fast. Model ini dipilih karena tercantum sebagai model yang mendukung JSON Mode Workers AI.
+
+Backend memanggil endpoint Chat Completions Cloudflare dan meminta respons JSON Schema agar bentuk resep konsisten. Token hanya disimpan di `.env` backend, jangan pernah memakai prefix `VITE_` atau menaruhnya di frontend.
+
+Jika `CLOUDFLARE_ACCOUNT_ID` atau `CLOUDFLARE_API_TOKEN` belum diisi, endpoint generate mengembalikan HTTP 503 dengan pesan konfigurasi yang jelas. Jika layanan AI gagal atau responsnya tidak valid, backend mengembalikan HTTP 502 dan resep tidak disimpan.
+
+Dokumentasi resmi:
+- https://developers.cloudflare.com/workers-ai/get-started/rest-api/
+- https://developers.cloudflare.com/workers-ai/configuration/open-ai-compatibility/
+- https://developers.cloudflare.com/workers-ai/features/json-mode/
 
 ## 10. Daftar endpoint API
 
@@ -201,8 +214,8 @@ TEST_DB_NAME=srg_test npm test          # DB_USER / DB_PASSWORD dibaca dari .env
 import lewat phpMyAdmin ke database `srg_test`.)
 
 Yang diuji: registrasi, login, Google (kunci tiruan), role & akses Admin, riwayat antar-pengguna, autocomplete,
-generate resep (dengan server Gemini tiruan), validasi JSON AI, CRUD Admin, SQL injection, JWT palsu.
-Gemini dan Google dalam tes ini adalah tiruan lokal, jadi **bukan** pengujian terhadap layanan Google yang asli.
+generate resep (dengan server Cloudflare Workers AI tiruan), validasi JSON AI, CRUD Admin, SQL injection, JWT palsu.
+Cloudflare Workers AI dan Google dalam tes ini adalah tiruan lokal, jadi **bukan** pengujian terhadap layanan Cloudflare atau Google yang asli.
 
 ## 12. Asumsi yang dipakai
 

@@ -6,11 +6,11 @@
  Browser (React)  ──HTTP JSON──►  Backend (Express)  ──SQL──►  MySQL
    frontend/                       backend/                      database
                                       │
-                                      └──HTTPS JSON──►  Google Gemini (AI)
+                                      └──HTTPS JSON──►  Cloudflare Workers AI / Llama (AI)
 ```
 
 * **Frontend** hanya menampilkan UI dan memanggil API. Ia tidak menyimpan rahasia apa pun.
-* **Backend** memegang semua aturan: siapa boleh apa, validasi, API key Gemini, akses database.
+* **Backend** memegang semua aturan: siapa boleh apa, validasi, API token Cloudflare Workers AI, akses database.
 * **Database** menyimpan data permanen.
 
 Kenapa AI dipanggil dari backend? Karena API key tidak boleh sampai ke browser (siapa pun bisa melihatnya lewat
@@ -79,10 +79,10 @@ Role tidak disimpan di dalam token, tetapi dibaca dari database setiap request. 
 2. Klik **Generate** → `POST /api/recipes/generate {ingredients, diet, allergies}`.
 3. `RecipeController.generateRecipe`:
    * validasi (minimal 1 bahan, maks 20, semua ada di master data, diet/alergi termasuk pilihan yang sah);
-   * memanggil `geminiService`.
-4. `geminiService`:
+   * memanggil `cloudflareService`.
+4. `cloudflareService`:
    * menyusun **prompt** (bahan + diet + alergi + bentuk JSON yang diminta);
-   * `fetch` ke Gemini dengan batas waktu 30 detik (kalau gagal → pesan galat jelas, aplikasi tidak crash);
+   * `fetch` ke Cloudflare Workers AI dengan batas waktu 60 detik (kalau gagal → pesan galat jelas, aplikasi tidak crash);
    * `JSON.parse` jawaban lalu `validateRecipe` memeriksa semua field (judul, nutrisi berupa angka, bahan, langkah).
      **Kalau bentuknya salah, resep ditolak dan tidak disimpan** (NFR-05).
 5. `Recipe.create` menyimpan ke 4 tabel dalam satu **transaksi** (semua tersimpan atau tidak sama sekali).
@@ -97,7 +97,7 @@ Role tidak disimpan di dalam token, tetapi dibaca dari database setiap request. 
 | Token dipalsukan | tanda tangan JWT + `JWT_SECRET` | `authMiddleware` |
 | User biasa membuka fitur Admin | `adminMiddleware` | `adminRoutes.js` |
 | User melihat resep orang lain | semua query riwayat memakai `user_id` | `models/Recipe.js` |
-| API key bocor | hanya di `.env` backend | `geminiService.js` |
+| API key bocor | hanya di `.env` backend | `cloudflareService.js` |
 | Prompt injection lewat input bahan | bahan harus ada di master data; diet/alergi dari daftar tetap | `RecipeController` |
 | Menebak email yang terdaftar | pesan login salah selalu sama | `AuthController.login` |
 
@@ -105,7 +105,7 @@ Role tidak disimpan di dalam token, tetapi dibaca dari database setiap request. 
 
 * **Kenapa tidak pakai ORM?** Query SQL langsung lebih mudah dipelajari dan dijelaskan; skala proyek kecil.
 * **Kenapa `bcryptjs`, bukan `bcrypt`?** Algoritmanya sama; versi JavaScript murni lebih mudah diinstal.
-* **Bagaimana kalau Gemini down?** Backend menangkap error/timeout dan mengirim pesan
+* **Bagaimana kalau Cloudflare Workers AI down?** Backend menangkap error/timeout dan mengirim pesan
   "Gagal terhubung ke Layanan AI. Silakan coba beberapa saat lagi." (graceful degradation, NFR-04).
 * **Kenapa resep disimpan di 4 tabel?** Bahan dan langkah adalah daftar (banyak per resep), jadi dipisah (normalisasi).
 * **Apa bedanya `schema.sql` dan migration?** `schema.sql` membuat database dari nol; migration mengubah database

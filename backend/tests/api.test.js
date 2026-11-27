@@ -5,9 +5,9 @@
 // di database tersebut, jadi JANGAN diarahkan ke database yang berisi data penting.
 //
 // Layanan eksternal diganti server tiruan lokal:
-//  * Gemini  -> server HTTP kecil di bawah (GEMINI_API_BASE)
+//  * Cloudflare Workers AI -> server HTTP kecil di bawah (CLOUDFLARE_API_BASE)
 //  * Google  -> kunci RSA buatan sendiri, tanda tangan token dibuat di sini
-// Jadi yang diuji adalah SELURUH alur kode kita, tapi bukan layanan Google yang asli.
+// Jadi yang diuji adalah alur kode kita, bukan layanan Cloudflare Workers AI atau Google yang asli.
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import http from 'node:http'
@@ -18,12 +18,15 @@ import jwt from 'jsonwebtoken'
 process.env.DB_NAME = process.env.TEST_DB_NAME || 'srg_test'
 process.env.JWT_SECRET = 'rahasia-untuk-pengujian-minimal-32-karakter-ya'
 process.env.GOOGLE_CLIENT_ID = 'client-id-uji.apps.googleusercontent.com'
-process.env.GEMINI_API_KEY = 'kunci-palsu-untuk-uji'
+process.env.CLOUDFLARE_ACCOUNT_ID = 'account-id-uji'
+process.env.CLOUDFLARE_API_TOKEN = 'token-palsu-untuk-uji'
 
-// ---------- Server Gemini tiruan ----------
-let geminiMode = 'valid' // 'valid' | 'schema_salah' | 'bukan_json' | 'error500'
-let lastGeminiPrompt = ''
-let lastGeminiKeyHeader = ''
+// ---------- Server Cloudflare Workers AI tiruan ----------
+let aiMode = 'valid' // 'valid' | 'schema_salah' | 'bukan_json' | 'error500'
+let lastAiPrompt = ''
+let lastCloudflareAuthHeader = ''
+let lastRequestedModel = ''
+let lastResponseFormat = null
 const resepContoh = {
   title: 'Orak Arik Telur Tomat', prep_time_minutes: 15, servings: 2,
   nutrition: { calories: 210, protein: 12.5, carbs: 4.2, fat: 16.8 },
@@ -33,19 +36,22 @@ const resepContoh = {
   ],
   steps: ['Kocok telur.', 'Tumis tomat lalu masukkan telur.', 'Sajikan hangat.'],
 }
-const geminiServer = http.createServer((req, res) => {
+const cloudflareServer = http.createServer((req, res) => {
   let body = ''
   req.on('data', (c) => (body += c))
   req.on('end', () => {
-    lastGeminiPrompt = JSON.parse(body).contents[0].parts[0].text
-    lastGeminiKeyHeader = req.headers['x-goog-api-key']
-    if (geminiMode === 'error500') { res.writeHead(500); return res.end('boom') }
+    const requestBody = JSON.parse(body)
+    lastAiPrompt = requestBody.messages.map((message) => message.content).join('\n')
+    lastCloudflareAuthHeader = req.headers.authorization
+    lastRequestedModel = requestBody.model
+    lastResponseFormat = requestBody.response_format
+    if (aiMode === 'error500') { res.writeHead(500); return res.end('boom') }
     let text
-    if (geminiMode === 'valid') text = JSON.stringify(resepContoh)
-    else if (geminiMode === 'schema_salah') text = JSON.stringify({ ...resepContoh, steps: 'bukan array', nutrition: null })
+    if (aiMode === 'valid') text = JSON.stringify(resepContoh)
+    else if (aiMode === 'schema_salah') text = JSON.stringify({ ...resepContoh, steps: 'bukan array', nutrition: null })
     else text = 'maaf saya tidak bisa membuat JSON'
     res.writeHead(200, { 'Content-Type': 'application/json' })
-    res.end(JSON.stringify({ candidates: [{ content: { parts: [{ text }] } }] }))
+    res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: text } }] }))
   })
 })
 
@@ -78,8 +84,8 @@ const pass = 'Rahasia123'
 let tokenUser, tokenUser2, tokenAdmin, userId, recipeId
 
 before(async () => {
-  await new Promise((r) => geminiServer.listen(0, r))
-  process.env.GEMINI_API_BASE = `http://127.0.0.1:${geminiServer.address().port}/v1beta`
+  await new Promise((r) => cloudflareServer.listen(0, r))
+  process.env.CLOUDFLARE_API_BASE = `http://127.0.0.1:${cloudflareServer.address().port}/ai/v1`
 
   const { default: app } = await import('../src/app.js')
   const { googleClient } = await import('../src/controllers/AuthController.js')
@@ -103,7 +109,7 @@ after(async () => {
   await db.query("DELETE FROM users WHERE email LIKE 'uji\\_%' OR email IN ('orang.google@gmail.com','admin.uji@example.com','user2.uji@example.com')")
   await db.end()
   server.close()
-  geminiServer.close()
+  cloudflareServer.close()
 })
 
 // =========================== AUTENTIKASI ===========================
@@ -285,7 +291,7 @@ test('Autocomplete aman dari SQL injection', async () => {
 
 // =========================== GENERATE RESEP ===========================
 test('Generate resep: berhasil, tervalidasi, tersimpan ke riwayat', async () => {
-  geminiMode = 'valid'
+  aiMode = 'valid'
   const r = await api('POST', '/api/recipes/generate', {
     token: tokenUser, body: { ingredients: ['Telur Ayam', 'Tomat Segar'] },
   })
@@ -298,22 +304,24 @@ test('Generate resep: berhasil, tervalidasi, tersimpan ke riwayat', async () => 
   assert.match(rec.disclaimer_text, /bukan saran medis/)
   recipeId = rec.id
   // Prompt harus memuat bahan + diet + alergi dari PROFIL (diatur di tes profil sebelumnya)
-  assert.match(lastGeminiPrompt, /Telur Ayam, Tomat Segar/)
-  assert.match(lastGeminiPrompt, /Vegetarian/)
-  assert.match(lastGeminiPrompt, /Kacang, Seafood/)
-  assert.equal(lastGeminiKeyHeader, 'kunci-palsu-untuk-uji') // API key dikirim dari server lewat header
+  assert.match(lastAiPrompt, /Telur Ayam, Tomat Segar/)
+  assert.match(lastAiPrompt, /Vegetarian/)
+  assert.match(lastAiPrompt, /Kacang, Seafood/)
+  assert.equal(lastCloudflareAuthHeader, 'Bearer token-palsu-untuk-uji') // API token hanya dikirim dari backend
+  assert.equal(lastRequestedModel, '@cf/meta/llama-3.3-70b-instruct-fp8-fast')
+  assert.equal(lastResponseFormat.type, 'json_schema')
 })
 
 test('Generate resep: diet/alergi dari request menggantikan profil', async () => {
   await api('POST', '/api/recipes/generate', {
     token: tokenUser, body: { ingredients: ['Tahu'], diet: 'Keto', allergies: ['Telur'] },
   })
-  assert.match(lastGeminiPrompt, /Preferensi diet: Keto/)
-  assert.match(lastGeminiPrompt, /Alergi.*: Telur/)
+  assert.match(lastAiPrompt, /Preferensi diet: Keto/)
+  assert.match(lastAiPrompt, /Alergi.*: Telur/)
 })
 
 test('Generate resep: input tidak valid ditolak dan AI tidak dipanggil', async () => {
-  lastGeminiPrompt = ''
+  lastAiPrompt = ''
   assert.equal((await api('POST', '/api/recipes/generate', { token: tokenUser, body: { ingredients: [] } })).status, 400)
   assert.equal((await api('POST', '/api/recipes/generate', { token: tokenUser, body: {} })).status, 400)
   const bukanMaster = await api('POST', '/api/recipes/generate', { token: tokenUser, body: { ingredients: ['Bahan Karangan'] } })
@@ -323,16 +331,16 @@ test('Generate resep: input tidak valid ditolak dan AI tidak dipanggil', async (
   })
   assert.equal(injeksi.status, 400)
   assert.equal((await api('POST', '/api/recipes/generate', { token: tokenUser, body: { ingredients: ['Tahu'], diet: 'Ngawur' } })).status, 400)
-  assert.equal(lastGeminiPrompt, '', 'AI tidak boleh dipanggil untuk input tidak valid')
+  assert.equal(lastAiPrompt, '', 'AI tidak boleh dipanggil untuk input tidak valid')
   assert.equal((await api('POST', '/api/recipes/generate', { body: { ingredients: ['Tahu'] } })).status, 401)
 })
 
 test('Generate resep: JSON AI dengan skema salah ditolak dan TIDAK disimpan', async () => {
   const [[sebelum]] = await db.query('SELECT COUNT(*) AS n FROM recipes WHERE user_id = ?', [userId])
-  geminiMode = 'schema_salah'
+  aiMode = 'schema_salah'
   const a = await api('POST', '/api/recipes/generate', { token: tokenUser, body: { ingredients: ['Tahu'] } })
   assert.equal(a.status, 502)
-  geminiMode = 'bukan_json'
+  aiMode = 'bukan_json'
   const b = await api('POST', '/api/recipes/generate', { token: tokenUser, body: { ingredients: ['Tahu'] } })
   assert.equal(b.status, 502)
   const [[sesudah]] = await db.query('SELECT COUNT(*) AS n FROM recipes WHERE user_id = ?', [userId])
@@ -340,29 +348,29 @@ test('Generate resep: JSON AI dengan skema salah ditolak dan TIDAK disimpan', as
 })
 
 test('Generate resep: layanan AI error / tidak terjangkau -> pesan jelas, server tidak crash', async () => {
-  geminiMode = 'error500'
+  aiMode = 'error500'
   const a = await api('POST', '/api/recipes/generate', { token: tokenUser, body: { ingredients: ['Tahu'] } })
   assert.equal(a.status, 502)
   assert.match(a.data.message, /Gagal terhubung ke Layanan AI/)
 
-  const asli = process.env.GEMINI_API_BASE
-  process.env.GEMINI_API_BASE = 'http://127.0.0.1:1/v1beta' // port mati
+  const asli = process.env.CLOUDFLARE_API_BASE
+  process.env.CLOUDFLARE_API_BASE = 'http://127.0.0.1:1/ai/v1' // port mati
   const b = await api('POST', '/api/recipes/generate', { token: tokenUser, body: { ingredients: ['Tahu'] } })
   assert.equal(b.status, 502)
-  process.env.GEMINI_API_BASE = asli
+  process.env.CLOUDFLARE_API_BASE = asli
 
   const c = await api('GET', '/api/health')
   assert.equal(c.status, 200, 'server masih hidup')
-  geminiMode = 'valid'
+  aiMode = 'valid'
 })
 
-test('Generate resep: API key belum diisi -> pesan konfigurasi yang jelas', async () => {
-  const asli = process.env.GEMINI_API_KEY
-  delete process.env.GEMINI_API_KEY
+test('Generate resep: API token belum diisi -> pesan konfigurasi yang jelas', async () => {
+  const asli = process.env.CLOUDFLARE_API_TOKEN
+  delete process.env.CLOUDFLARE_API_TOKEN
   const r = await api('POST', '/api/recipes/generate', { token: tokenUser, body: { ingredients: ['Tahu'] } })
   assert.equal(r.status, 503)
-  assert.match(r.data.message, /GEMINI_API_KEY/)
-  process.env.GEMINI_API_KEY = asli
+  assert.match(r.data.message, /CLOUDFLARE_API_TOKEN/)
+  process.env.CLOUDFLARE_API_TOKEN = asli
 })
 
 // =========================== RIWAYAT ===========================
