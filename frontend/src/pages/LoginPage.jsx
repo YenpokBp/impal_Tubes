@@ -1,9 +1,11 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import Icon from '../components/Icon.jsx'
+import { api } from '../api.js'
 import logoChef from '../assets/logo-chef.png'
 import './LoginPage.css'
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+const GOOGLE_CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID
 
 function passwordStrength(pw) {
   let score = 0
@@ -22,6 +24,51 @@ export default function LoginPage({ onLogin }) {
   const [touched, setTouched] = useState({})
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
+
+  const googleBtnRef = useRef(null)
+
+  // Menyiapkan tombol "Login dengan Google" (Google Identity Services).
+  // Alurnya: user pilih akun Google -> Google memberi ID Token ke fungsi di bawah ->
+  // kita kirim ID Token itu ke backend, yang akan memverifikasinya.
+  useEffect(() => {
+    if (!GOOGLE_CLIENT_ID) return
+
+    async function handleGoogleResponse(response) {
+      setLoading(true)
+      setError('')
+      try {
+        const data = await api('/auth/google', { method: 'POST', body: { credential: response.credential } })
+        onLogin(data)
+      } catch (err) {
+        setError(err.message)
+        setLoading(false)
+      }
+    }
+
+    function setupButton() {
+      window.google.accounts.id.initialize({ client_id: GOOGLE_CLIENT_ID, callback: handleGoogleResponse })
+      window.google.accounts.id.renderButton(googleBtnRef.current, {
+        theme: 'outline', size: 'large', text: 'signin_with', locale: 'id',
+      })
+    }
+
+    if (window.google?.accounts?.id) {
+      setupButton()
+      return
+    }
+    // Skrip Google belum dimuat. Pakai ulang kalau sudah pernah ditambahkan (mode dev React memanggil effect 2x).
+    const SRC = 'https://accounts.google.com/gsi/client'
+    let script = document.querySelector(`script[src="${SRC}"]`)
+    if (!script) {
+      script = document.createElement('script')
+      script.src = SRC
+      script.async = true
+      document.body.appendChild(script)
+    }
+    script.addEventListener('load', setupButton)
+    script.addEventListener('error', () => setError('Tidak dapat memuat Login Google. Periksa koneksi internet Anda.'))
+    return () => script.removeEventListener('load', setupButton)
+  }, [onLogin])
 
   const isRegister = mode === 'daftar'
   const strength = passwordStrength(password)
@@ -45,17 +92,14 @@ export default function LoginPage({ onLogin }) {
     setLoading(true)
     setError('')
     try {
-      // TODO: ganti dengan fetch ke backend:
-      // POST /api/auth/login atau /api/auth/register (HTTPS, JSON) lalu simpan token sesi.
-      await new Promise((r) => setTimeout(r, 900))
-      const local = email.split('@')[0]
-      onLogin({
-        nama: isRegister ? nama.trim() : local.charAt(0).toUpperCase() + local.slice(1),
-        email,
-        role: email.startsWith('admin') ? 'ADMIN' : 'USER', // demo RBAC: awali email dengan "admin"
-      })
-    } catch {
-      setError('Gagal terhubung ke server. Silakan coba beberapa saat lagi.')
+      // Kirim ke backend. Backend yang menentukan role (bukan frontend) dan
+      // mengembalikan token JWT.
+      const path = isRegister ? '/auth/register' : '/auth/login'
+      const body = isRegister ? { nama: nama.trim(), email, password } : { email, password }
+      const data = await api(path, { method: 'POST', body })
+      onLogin(data) // { token, user }
+    } catch (err) {
+      setError(err.message)
       setLoading(false)
     }
   }
@@ -137,6 +181,17 @@ export default function LoginPage({ onLogin }) {
           <button type="submit" className="btn submit" disabled={!valid || loading}>
             {loading ? 'Memproses...' : isRegister ? 'Daftar' : 'Masuk'}
           </button>
+
+          {GOOGLE_CLIENT_ID ? (
+            <>
+              <p className="or-divider"><span>atau</span></p>
+              <div className="google-btn" ref={googleBtnRef} />
+            </>
+          ) : (
+            import.meta.env.DEV && (
+              <p className="hint">Login Google belum aktif: isi VITE_GOOGLE_CLIENT_ID di frontend/.env.</p>
+            )
+          )}
 
           <p className="switch">
             {isRegister ? 'Sudah punya akun?' : 'Belum punya akun?'}{' '}

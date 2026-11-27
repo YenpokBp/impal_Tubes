@@ -1,12 +1,19 @@
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import Icon from '../components/Icon.jsx'
-import {
-  MASTER_INGREDIENTS, DIET_OPTIONS, ALLERGY_OPTIONS, INITIAL_HISTORY, generateRecipeMock,
-} from '../data/mock.js'
+import { api } from '../api.js'
+import { DIET_OPTIONS, ALLERGY_OPTIONS } from '../data/options.js'
+import AdminIngredientsPage from './AdminIngredientsPage.jsx'
+import AdminUsersPage from './AdminUsersPage.jsx'
 import './DashboardPage.css'
 
+// Cadangan kalau resep lama di database belum punya disclaimer_text
 const DISCLAIMER =
   'Estimasi nutrisi dan informasi alergi dihasilkan oleh AI dan bersifat perkiraan, bukan saran medis.'
+
+// Tanggal dari database (created_at) -> "20 Okt 2026"
+function formatDate(value) {
+  return new Date(value).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' })
+}
 
 /* ---------- Autocomplete bahan ---------- */
 function IngredientInput({ selected, onAdd }) {
@@ -15,11 +22,28 @@ function IngredientInput({ selected, onAdd }) {
   const [active, setActive] = useState(0)
   const inputRef = useRef(null)
 
-  const options = useMemo(() => {
-    const q = query.trim().toLowerCase()
-    if (!q) return []
-    return MASTER_INGREDIENTS.filter((i) => i.toLowerCase().includes(q) && !selected.includes(i)).slice(0, 6)
-  }, [query, selected])
+  // Hasil pencarian terakhir dari backend: { q: kata kunci, items: [...], error: true/false }
+  const [result, setResult] = useState({ q: '', items: [], error: false })
+  const q = query.trim()
+
+  // Setiap kali user mengetik, tunggu 250 ms (supaya tidak memanggil API di setiap huruf),
+  // lalu minta saran bahan ke backend (master data di database).
+  useEffect(() => {
+    if (!q) return
+    let batal = false // kalau user sudah mengetik lagi, abaikan jawaban lama
+    const timer = setTimeout(async () => {
+      try {
+        const data = await api(`/ingredients?q=${encodeURIComponent(q)}`)
+        if (!batal) setResult({ q, items: data.ingredients, error: false })
+      } catch {
+        if (!batal) setResult({ q, items: [], error: true })
+      }
+    }, 250)
+    return () => { batal = true; clearTimeout(timer) }
+  }, [q])
+
+  const searching = !!q && result.q !== q // jawaban untuk kata kunci ini belum datang
+  const options = result.q === q ? result.items.filter((i) => !selected.includes(i)) : []
 
   function pick(item) {
     onAdd(item)
@@ -37,7 +61,7 @@ function IngredientInput({ selected, onAdd }) {
     else if (e.key === 'Escape') setOpen(false)
   }
 
-  const showList = open && query.trim()
+  const showList = open && q
 
   return (
     <div className="ac">
@@ -51,7 +75,11 @@ function IngredientInput({ selected, onAdd }) {
       />
       {showList && (
         <ul id="bahan-list" className="ac-list" role="listbox">
-          {options.length === 0 && <li className="ac-empty">Bahan tidak ditemukan di master data.</li>}
+          {searching && <li className="ac-empty">Mencari...</li>}
+          {!searching && result.error && <li className="ac-empty">Gagal memuat saran bahan.</li>}
+          {!searching && !result.error && options.length === 0 && (
+            <li className="ac-empty">Bahan tidak ditemukan di master data.</li>
+          )}
           {options.map((o, i) => (
             <li key={o} role="option" aria-selected={i === active}
               className={i === active ? 'on' : ''}
@@ -74,7 +102,7 @@ function RecipeCard({ recipe }) {
       <header>
         <h3>{recipe.title}</h3>
         <p className="muted">
-          <Icon name="clock" size={15} /> {recipe.prep} menit, {recipe.servings} porsi
+          <Icon name="clock" size={15} /> {recipe.prep_time_minutes} menit, {recipe.servings} porsi
         </p>
       </header>
 
@@ -100,7 +128,7 @@ function RecipeCard({ recipe }) {
         </div>
       </div>
 
-      <p className="disclaimer"><Icon name="alert" size={16} /> {DISCLAIMER}</p>
+      <p className="disclaimer"><Icon name="alert" size={16} /> {recipe.disclaimer_text || DISCLAIMER}</p>
     </article>
   )
 }
@@ -115,7 +143,7 @@ function HistoryList({ items, activeId, onSelect, onDelete }) {
         <li key={r.id} className={r.id === activeId ? 'on' : ''}>
           <button type="button" className="h-main" onClick={() => onSelect(r)}>
             <span className="h-title">{r.title}</span>
-            <span className="muted">{r.date}, {r.calories} kkal</span>
+            <span className="muted">{formatDate(r.created_at)}, {r.calories} kkal</span>
           </button>
           {confirmId === r.id ? (
             <span className="h-confirm">
@@ -171,12 +199,13 @@ const NAV_ADMIN = [
   { id: 'admin-akun', label: 'Kelola Akun Pengguna', icon: 'users' },
 ]
 
-export default function DashboardPage({ user, onLogout }) {
+export default function DashboardPage({ user, onLogout, onUserChange }) {
   const [view, setView] = useState('beranda')
   const [ingredients, setIngredients] = useState([])
-  const [diet, setDiet] = useState('Tinggi Protein') // contoh data profil
-  const [allergies, setAllergies] = useState(['Seafood'])
-  const [history, setHistory] = useState(INITIAL_HISTORY)
+  const [nama, setNama] = useState(user.nama)
+  const [diet, setDiet] = useState('Tidak ada')
+  const [allergies, setAllergies] = useState([])
+  const [history, setHistory] = useState([])
   const [current, setCurrent] = useState(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
@@ -186,17 +215,29 @@ export default function DashboardPage({ user, onLogout }) {
   const isAdmin = user.role === 'ADMIN'
   const navItems = isAdmin ? [...NAV, ...NAV_ADMIN] : NAV
 
+  // Saat halaman dibuka: ambil profil (diet & alergi) dan riwayat resep dari backend
+  useEffect(() => {
+    Promise.all([api('/users/me'), api('/recipes')])
+      .then(([profile, recipes]) => {
+        setDiet(profile.preferences.diet_type)
+        setAllergies(profile.preferences.allergies)
+        setHistory(recipes.recipes)
+      })
+      .catch((err) => setError(err.message))
+  }, [])
+
+  // Generate resep: backend yang memanggil AI, memvalidasi hasilnya, dan menyimpannya ke riwayat (UC-06)
   async function handleGenerate() {
     if (!ingredients.length || loading) return
     setLoading(true); setError(''); setCurrent(null)
     try {
-      const recipe = await generateRecipeMock({ ingredients, diet, allergies })
-      setCurrent(recipe)
-      setHistory((h) => [recipe, ...h]) // resep otomatis masuk riwayat (UC-06)
+      const data = await api('/recipes/generate', { method: 'POST', body: { ingredients, diet, allergies } })
+      setCurrent(data.recipe)
+      setHistory((h) => [data.recipe, ...h])
       setDetailFrom('generate')
       setView('detail') // pindah ke halaman detail resep
-    } catch {
-      setError('Gagal terhubung ke Layanan AI. Silakan coba beberapa saat lagi.')
+    } catch (err) {
+      setError(err.message) // contoh: "Gagal terhubung ke Layanan AI. Silakan coba beberapa saat lagi."
     } finally {
       setLoading(false)
     }
@@ -207,23 +248,42 @@ export default function DashboardPage({ user, onLogout }) {
     setView(id)
   }
 
-  function openFromHistory(recipe) {
-    setCurrent(recipe)
-    setDetailFrom(view)
-    setView('detail')
+  // Daftar riwayat hanya berisi ringkasan, jadi ambil detail lengkap (bahan + langkah) dari backend
+  async function openFromHistory(recipe) {
+    try {
+      const data = await api(`/recipes/${recipe.id}`)
+      setCurrent(data.recipe)
+      setDetailFrom(view)
+      setView('detail')
+    } catch (err) {
+      setError(err.message)
+    }
   }
 
   const activeNav = view === 'detail' ? detailFrom : view
   const backLabel = { generate: 'Generate Resep', riwayat: 'Riwayat Resep', beranda: 'Beranda' }[detailFrom]
 
-  function handleDelete(id) {
-    setHistory((h) => h.filter((r) => r.id !== id))
-    setCurrent((c) => (c && c.id === id ? null : c))
+  async function handleDelete(id) {
+    try {
+      await api(`/recipes/${id}`, { method: 'DELETE' })
+      setHistory((h) => h.filter((r) => r.id !== id))
+      setCurrent((c) => (c && c.id === id ? null : c))
+    } catch (err) {
+      setError(err.message)
+    }
   }
 
-  function savePrefs() {
-    setSaved(true)
-    setTimeout(() => setSaved(false), 2500)
+  // Simpan profil: nama + preferensi diet & alergi
+  async function savePrefs() {
+    setError('')
+    try {
+      const data = await api('/users/me', { method: 'PUT', body: { nama, diet_type: diet, allergies } })
+      onUserChange(data.user) // supaya nama di sidebar ikut berubah
+      setSaved(true)
+      setTimeout(() => setSaved(false), 2500)
+    } catch (err) {
+      setError(err.message)
+    }
   }
 
   return (
@@ -254,6 +314,10 @@ export default function DashboardPage({ user, onLogout }) {
       </aside>
 
       <main className="content">
+        {error && view !== 'generate' && !view.startsWith('admin') && (
+          <div className="panel status error" role="alert"><Icon name="alert" size={18} /> {error}</div>
+        )}
+
         {view === 'beranda' && (
           <>
             <header className="page-head">
@@ -353,24 +417,25 @@ export default function DashboardPage({ user, onLogout }) {
           <>
             <header className="page-head"><h1>Profil</h1><p className="muted">{user.email}</p></header>
             <section className="panel">
+              <h2>Data diri</h2>
+              <div>
+                <label htmlFor="nama-profil" className="label">Nama</label>
+                <input id="nama-profil" className="field-input" value={nama} maxLength={100}
+                  onChange={(e) => setNama(e.target.value)} aria-invalid={nama.trim().length < 2} />
+                {nama.trim().length < 2 && <p className="field-error">Nama minimal 2 karakter.</p>}
+              </div>
               <h2>Preferensi diet dan alergi</h2>
               <PreferenceFields diet={diet} setDiet={setDiet} allergies={allergies} setAllergies={setAllergies} />
               <div className="save-row">
-                <button type="button" className="btn" onClick={savePrefs}>Simpan preferensi</button>
-                {saved && <span className="ok" role="status">Preferensi tersimpan.</span>}
+                <button type="button" className="btn" disabled={nama.trim().length < 2} onClick={savePrefs}>Simpan profil</button>
+                {saved && <span className="ok" role="status">Profil tersimpan.</span>}
               </div>
             </section>
           </>
         )}
 
-        {(view === 'admin-bahan' || view === 'admin-akun') && (
-          <>
-            <header className="page-head">
-              <h1>{view === 'admin-bahan' ? 'Kelola master bahan' : 'Kelola akun pengguna'}</h1>
-            </header>
-            <section className="panel"><p className="muted">Halaman ini akan dibuat pada sprint berikutnya.</p></section>
-          </>
-        )}
+        {view === 'admin-bahan' && isAdmin && <AdminIngredientsPage />}
+        {view === 'admin-akun' && isAdmin && <AdminUsersPage />}
       </main>
     </div>
   )

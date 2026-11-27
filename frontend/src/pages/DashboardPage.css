@@ -112,3 +112,16 @@
 
 .back { align-self: flex-start; }
 .detail-actions { display: flex; flex-wrap: wrap; gap: 12px; }
+
+/* Halaman Admin */
+.inline-form { display: grid; grid-template-columns: 1.4fr 1fr auto; gap: 14px; align-items: end; }
+.table-wrap { overflow-x: auto; }
+.table { width: 100%; border-collapse: collapse; }
+.table th, .table td { text-align: left; padding: 10px 12px; border-bottom: 1.5px solid var(--line); vertical-align: middle; }
+.table th { font-size: .85rem; color: var(--ink-soft); font-weight: 600; }
+.table .field-input { padding: 7px 10px; }
+.table .col-actions { white-space: nowrap; text-align: right; }
+.badge { display: inline-block; padding: 2px 10px; border-radius: 99px; font-size: .85rem; font-weight: 600; }
+.badge.ok { background: var(--basil-bg); color: #3f5726; }
+.badge.off { background: var(--danger-bg); color: var(--danger); }
+@media (max-width: 900px) { .inline-form { grid-template-columns: 1fr; } }
