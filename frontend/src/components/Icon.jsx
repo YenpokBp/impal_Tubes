@@ -13,6 +13,11 @@ const PATHS = {
   clock: <><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></>,
   arrowleft: <path d="M19 12H5 M11 6l-6 6 6 6" />,
   alert: <><circle cx="12" cy="12" r="9" /><path d="M12 8v5 M12 16.5v.5" /></>,
+  fire: <path d="M12 2c0 4-4 6-4 10a4 4 0 0 0 8 0c0-4-4-6-4-10z M9 17a3 3 0 0 0 6 0" />,
+  calendar: <><rect x="3" y="4" width="18" height="18" rx="2" /><path d="M16 2v4 M8 2v4 M3 10h18" /></>,
+  search: <><circle cx="11" cy="11" r="7" /><path d="M21 21l-4.35-4.35" /></>,
+  serving: <path d="M12 2a9 9 0 0 1 9 9H3A9 9 0 0 1 12 2z M3 11h18 M12 11v9 M8 20h8" />,
+  menu: <path d="M4 6h16 M4 12h16 M4 18h16" />,
 }
 
 export default function Icon({ name, size = 20 }) {
