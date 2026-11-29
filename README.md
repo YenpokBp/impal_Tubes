@@ -30,14 +30,16 @@ tidak perlu compiler C++.
 │   ├── server.js             menjalankan server
 │   ├── .env.example
 │   ├── scripts/seedAdmin.js  membuat akun Admin
-│   ├── tests/api.test.js     pengujian otomatis (37 tes)
+│   ├── tests/api.test.js     pengujian otomatis (46 tes)
 │   └── src/
 │       ├── app.js            menyusun Express + penanganan error
 │       ├── config/           database.js, options.js
 │       ├── models/           User, Preference, Ingredient, Recipe  (query SQL)
 │       ├── controllers/      Auth, User, Ingredient, Recipe, Admin (logika)
 │       ├── routes/           daftar endpoint
-│       ├── middlewares/      authMiddleware (login), adminMiddleware (role Admin)
+│       ├── middlewares/      authMiddleware (login), adminMiddleware (role Admin),
+│       │                     rateLimiter (batas login & generate), securityHeaders
+│       ├── utils/validators.js   aturan validasi nama, email, password
 │       └── services/cloudflareService.js   prompt + panggil Llama + validasi JSON
 ├── database/
 │   ├── schema.sql                          struktur lengkap (instalasi BARU)
@@ -98,6 +100,7 @@ Isi `backend/.env`:
 | `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME` | koneksi MySQL |
 | `JWT_SECRET` | teks acak minimal 32 karakter. Buat dengan: `node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"` |
 | `GOOGLE_CLIENT_ID` | lihat bagian 8 |
+| `TRUST_PROXY` | opsional. Isi `1` hanya jika backend ada di belakang reverse proxy (agar batas login/generate membaca IP asli). Kosongkan saat lokal |
 | `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_MODEL` | lihat bagian 9 |
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ADMIN_NAME` | akun Admin awal (hanya dipakai script `seed:admin`) |
 
@@ -193,11 +196,12 @@ Semua diawali `/api`. Kolom "Akses": **Publik** = tanpa login, **Login** = wajib
 | PATCH | `/admin/users/:id/status` | Admin | `{status: "AKTIF" \| "NONAKTIF"}` |
 
 Kode status: 400 input tidak valid · 401 belum login/token salah · 403 bukan Admin atau akun nonaktif ·
-404 tidak ditemukan · 409 data kembar (email/bahan) · 502 Layanan AI gagal/format salah · 503 konfigurasi server belum lengkap.
+404 tidak ditemukan · 409 data kembar (email/bahan) · 413 body terlalu besar · 429 terlalu sering (login / generate) ·
+502 Layanan AI gagal/format salah · 503 konfigurasi server belum lengkap.
 
 ## 11. Pengujian
 
-Pengujian otomatis ada di `backend/tests/api.test.js` (37 tes, memakai MySQL sungguhan). Tes ini **mengubah isi database**,
+Pengujian otomatis ada di `backend/tests/api.test.js` (46 tes, memakai MySQL sungguhan). Tes ini **mengubah isi database**,
 jadi pakai database khusus uji:
 
 ```bash
@@ -214,7 +218,8 @@ TEST_DB_NAME=srg_test npm test          # DB_USER / DB_PASSWORD dibaca dari .env
 import lewat phpMyAdmin ke database `srg_test`.)
 
 Yang diuji: registrasi, login, Google (kunci tiruan), role & akses Admin, riwayat antar-pengguna, autocomplete,
-generate resep (dengan server Cloudflare Workers AI tiruan), validasi JSON AI, CRUD Admin, SQL injection, JWT palsu.
+generate resep (dengan server Cloudflare Workers AI tiruan), validasi JSON AI, CRUD Admin, SQL injection, JWT palsu,
+pembatasan jumlah request (login dan generate), body JSON rusak/terlalu besar.
 Cloudflare Workers AI dan Google dalam tes ini adalah tiruan lokal, jadi **bukan** pengujian terhadap layanan Cloudflare atau Google yang asli.
 
 ## 12. Asumsi yang dipakai
@@ -235,4 +240,11 @@ Cloudflare Workers AI dan Google dalam tes ini adalah tiruan lokal, jadi **bukan
 8. Alergi disimpan sebagai teks dipisah koma di kolom `allergies`.
 9. Filter "batas waktu memasak" (ada di Laporan Konstruksi, tidak ada di SKPL) tidak dibuat.
 10. Token JWT disimpan di `localStorage` (paling sederhana). Untuk produksi sebenarnya lebih aman memakai cookie HttpOnly.
-11. Belum ada pembatasan jumlah percobaan login (rate limiting) dan HTTPS (HTTPS diatur saat deployment).
+11. Pembatasan request (`middlewares/rateLimiter.js`): login maksimal 20 percobaan per 15 menit per IP, generate resep
+    maksimal 15 kali per 10 menit per pengguna (melindungi kuota Cloudflare Workers AI). Hitungan disimpan di memori
+    server, cukup untuk satu server. HTTPS diatur saat deployment, bukan di kode.
+12. SKPL menyebut layanan AI "Google Gemini API / OpenAI API". Implementasi memakai **Cloudflare Workers AI (Llama)** sebagai
+    Layanan AI Eksternal. Perannya sama (REST API, keluaran JSON terstruktur, API token hanya di server), hanya penyedianya
+    berbeda. Kode Gemini lama sudah dihapus.
+13. Untuk produksi, jangan memakai user `root` MySQL. Buat user khusus aplikasi dengan hak `SELECT, INSERT, UPDATE, DELETE`
+    pada database `smart_recipe_db`.

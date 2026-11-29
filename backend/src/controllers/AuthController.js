@@ -5,8 +5,7 @@ import bcrypt from 'bcryptjs'
 import jwt from 'jsonwebtoken'
 import { OAuth2Client } from 'google-auth-library'
 import User from '../models/User.js'
-
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+import { validateNama, validateEmail, validatePassword } from '../utils/validators.js'
 
 // Client untuk memverifikasi ID Token Google.
 // Diekspor supaya bisa diganti saat pengujian (lihat tests/).
@@ -19,29 +18,13 @@ function createToken(userId) {
   })
 }
 
-// Password: minimal 8 karakter, ada huruf dan angka (sama dengan aturan di frontend).
-// Maksimal 72 karena bcrypt hanya membaca 72 karakter pertama.
-function passwordError(password) {
-  if (typeof password !== 'string' || password.length < 8) return 'Password minimal 8 karakter.'
-  if (password.length > 72) return 'Password maksimal 72 karakter.'
-  if (!/[a-zA-Z]/.test(password) || !/\d/.test(password)) return 'Password harus kombinasi huruf dan angka.'
-  return ''
-}
-
 // POST /api/auth/register
 export async function register(req, res) {
-  const nama = String(req.body.nama || '').trim()
-  const email = String(req.body.email || '').trim().toLowerCase()
-  const password = req.body.password
+  const { nama, password } = req.body
+  const email = String(req.body.email ?? '').trim().toLowerCase()
 
-  if (nama.length < 2 || nama.length > 100) {
-    return res.status(400).json({ message: 'Nama harus 2 sampai 100 karakter.' })
-  }
-  if (!EMAIL_RE.test(email) || email.length > 255) {
-    return res.status(400).json({ message: 'Format email belum benar.' })
-  }
-  const pwError = passwordError(password)
-  if (pwError) return res.status(400).json({ message: pwError })
+  const pesanError = validateNama(nama) || validateEmail(email) || validatePassword(password)
+  if (pesanError) return res.status(400).json({ message: pesanError })
 
   if (await User.findByEmail(email)) {
     return res.status(409).json({ message: 'Email sudah terdaftar.' })
@@ -51,7 +34,7 @@ export async function register(req, res) {
   const passwordHash = await bcrypt.hash(password, 10)
   let userId
   try {
-    userId = await User.createWithPassword({ nama, email, passwordHash })
+    userId = await User.createWithPassword({ nama: nama.trim(), email, passwordHash })
   } catch (err) {
     // Dua orang mendaftar dengan email sama pada detik yang sama -> ditolak oleh UNIQUE di database
     if (err.code === 'ER_DUP_ENTRY') return res.status(409).json({ message: 'Email sudah terdaftar.' })
@@ -63,7 +46,7 @@ export async function register(req, res) {
 
 // POST /api/auth/login
 export async function login(req, res) {
-  const email = String(req.body.email || '').trim().toLowerCase()
+  const email = String(req.body.email ?? '').trim().toLowerCase()
   const password = req.body.password
   if (!email || typeof password !== 'string' || !password) {
     return res.status(400).json({ message: 'Email dan password wajib diisi.' })

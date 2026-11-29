@@ -1,6 +1,7 @@
 // UserController: profil pengguna (nama + preferensi diet & alergi).
 import User from '../models/User.js'
 import Preference from '../models/Preference.js'
+import { validateNama } from '../utils/validators.js'
 import { DIET_OPTIONS, ALLERGY_OPTIONS } from '../config/options.js'
 
 // GET /api/users/me
@@ -11,12 +12,10 @@ export async function getProfile(req, res) {
 
 // PUT /api/users/me   body: { nama, diet_type, allergies: [...] }
 export async function updateProfile(req, res) {
-  const nama = String(req.body.nama || '').trim()
-  const { diet_type: dietType, allergies } = req.body
+  const { nama, diet_type: dietType, allergies } = req.body
 
-  if (nama.length < 2 || nama.length > 100) {
-    return res.status(400).json({ message: 'Nama harus 2 sampai 100 karakter.' })
-  }
+  const namaError = validateNama(nama)
+  if (namaError) return res.status(400).json({ message: namaError })
   if (!DIET_OPTIONS.includes(dietType)) {
     return res.status(400).json({ message: 'Pilihan diet tidak valid.' })
   }
@@ -24,7 +23,7 @@ export async function updateProfile(req, res) {
     return res.status(400).json({ message: 'Pilihan alergi tidak valid.' })
   }
 
-  await User.updateNama(req.user.user_id, nama)
+  await User.updateNama(req.user.user_id, nama.trim())
   await Preference.save(req.user.user_id, dietType, [...new Set(allergies)])
 
   res.json({

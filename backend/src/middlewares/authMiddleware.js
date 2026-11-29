@@ -16,7 +16,8 @@ export default async function authMiddleware(req, res, next) {
 
   let payload
   try {
-    payload = jwt.verify(token, process.env.JWT_SECRET)
+    // algorithms dikunci ke HS256 (algoritma yang kita pakai saat membuat token)
+    payload = jwt.verify(token, process.env.JWT_SECRET, { algorithms: ['HS256'] })
   } catch {
     return res.status(401).json({ message: 'Sesi tidak valid atau sudah berakhir. Silakan login lagi.' })
   }

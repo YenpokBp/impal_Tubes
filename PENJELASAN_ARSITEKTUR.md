@@ -67,6 +67,9 @@ pengambilalihan akun, jadi backend menolak dengan pesan yang jelas.
 * `authMiddleware`: baca token → verifikasi → ambil user dari **database** → taruh di `req.user`.
   Tidak ada token / token palsu → 401. Akun NONAKTIF → 403.
 * `adminMiddleware`: cek `req.user.role === 'ADMIN'`, kalau bukan → 403.
+* `rateLimiter`: menghitung request per pengguna/IP. Kalau melewati batas → 429. Dipakai di login (cegah tebak
+  password) dan generate resep (lindungi kuota AI).
+* `securityHeaders`: dua header dasar (`nosniff`, `no-store`) di semua jawaban.
 
 Di `adminRoutes.js` satu baris `router.use(authMiddleware, adminMiddleware)` melindungi **semua** route Admin sekaligus.
 Karena pengecekan ada di backend, pengguna biasa tetap ditolak walau memanggil API langsung (misalnya lewat Postman).
@@ -78,6 +81,7 @@ Role tidak disimpan di dalam token, tetapi dibaca dari database setiap request. 
 1. Pengguna mengetik bahan → frontend memanggil `GET /api/ingredients?q=...` (autocomplete dari tabel `ingredients`).
 2. Klik **Generate** → `POST /api/recipes/generate {ingredients, diet, allergies}`.
 3. `RecipeController.generateRecipe`:
+   * (sebelumnya, route memasang `generateLimiter`: maksimal 15 generate per 10 menit per pengguna);
    * validasi (minimal 1 bahan, maks 20, semua ada di master data, diet/alergi termasuk pilihan yang sah);
    * memanggil `cloudflareService`.
 4. `cloudflareService`:
@@ -100,9 +104,14 @@ Role tidak disimpan di dalam token, tetapi dibaca dari database setiap request. 
 | API key bocor | hanya di `.env` backend | `cloudflareService.js` |
 | Prompt injection lewat input bahan | bahan harus ada di master data; diet/alergi dari daftar tetap | `RecipeController` |
 | Menebak email yang terdaftar | pesan login salah selalu sama | `AuthController.login` |
+| Menebak password berulang-ulang | batas 20 percobaan login / 15 menit / IP | `rateLimiter.js` |
+| Kuota AI dihabiskan | batas 15 generate / 10 menit / pengguna | `rateLimiter.js`, `recipeRoutes.js` |
 
 ## 8. Pertanyaan yang mungkin muncul
 
+* **Kenapa SKPL menyebut Gemini/OpenAI tapi kode memakai Cloudflare?** Peran Layanan AI Eksternal sama (REST API, JSON
+  terstruktur, token hanya di server). Penyedianya diganti karena Cloudflare Workers AI punya paket gratis; logikanya
+  terpisah di `cloudflareService.js`, jadi penyedia bisa diganti tanpa menyentuh controller.
 * **Kenapa tidak pakai ORM?** Query SQL langsung lebih mudah dipelajari dan dijelaskan; skala proyek kecil.
 * **Kenapa `bcryptjs`, bukan `bcrypt`?** Algoritmanya sama; versi JavaScript murni lebih mudah diinstal.
 * **Bagaimana kalau Cloudflare Workers AI down?** Backend menangkap error/timeout dan mengirim pesan

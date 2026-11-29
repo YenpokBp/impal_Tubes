@@ -466,3 +466,82 @@ test('JSON rusak pada body -> 400, bukan crash', async () => {
   const res = await fetch(baseUrl + '/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{rusak' })
   assert.equal(res.status, 400)
 })
+
+// =========================== KEAMANAN TAMBAHAN ===========================
+test('Header keamanan terpasang dan X-Powered-By dimatikan', async () => {
+  const res = await fetch(baseUrl + '/api/health')
+  assert.equal(res.headers.get('x-powered-by'), null)
+  assert.equal(res.headers.get('x-content-type-options'), 'nosniff')
+  assert.equal(res.headers.get('cache-control'), 'no-store')
+})
+
+test('Permintaan tanpa body JSON dijawab 400, bukan 500', async () => {
+  for (const path of ['/api/auth/login', '/api/auth/register', '/api/auth/google']) {
+    const res = await fetch(baseUrl + path, { method: 'POST' }) // tanpa Content-Type & body
+    assert.equal(res.status, 400, path)
+  }
+})
+
+test('Body JSON terlalu besar ditolak 413', async () => {
+  const r = await api('POST', '/api/auth/login', { body: { email: 'a@b.co', password: 'x'.repeat(30_000) } })
+  assert.equal(r.status, 413)
+})
+
+test('Nama/email berupa objek ditolak (bukan jadi "[object Object]")', async () => {
+  const a = await api('POST', '/api/auth/register', { body: { nama: { x: 1 }, email: 'uji_obj@example.com', password: pass } })
+  assert.equal(a.status, 400)
+  const b = await api('POST', '/api/auth/register', { body: { nama: 'Budi Objek', email: { x: 1 }, password: pass } })
+  assert.equal(b.status, 400)
+  const c = await api('PUT', '/api/users/me', { token: tokenUser, body: { nama: { x: 1 }, diet_type: 'Tidak ada', allergies: [] } })
+  assert.equal(c.status, 400)
+  const d = await api('POST', '/api/admin/ingredients', { token: tokenAdmin, body: { nama_bahan: { x: 1 }, kategori: 'Lainnya' } })
+  assert.equal(d.status, 400)
+})
+
+test('Password lebih dari 72 BYTE ditolak (emoji = 4 byte)', async () => {
+  const r = await api('POST', '/api/auth/register', {
+    body: { nama: 'Budi Emoji', email: 'uji_emoji@example.com', password: 'a1' + '😀'.repeat(18) }, // 2 + 72 byte
+  })
+  assert.equal(r.status, 400)
+})
+
+test('Token JWT dengan algoritma lain atau "none" ditolak', async () => {
+  const hs384 = jwt.sign({ id: userId }, process.env.JWT_SECRET, { algorithm: 'HS384' })
+  assert.equal((await api('GET', '/api/auth/me', { token: hs384 })).status, 401)
+  const none = jwt.sign({ id: userId }, '', { algorithm: 'none' })
+  assert.equal((await api('GET', '/api/auth/me', { token: none })).status, 401)
+})
+
+test('rateLimit: melewati batas dijawab 429, pengguna lain tidak terpengaruh', async () => {
+  const { rateLimit } = await import('../src/middlewares/rateLimiter.js')
+  const { default: express } = await import('express')
+  const mini = express()
+  // Pura-pura sudah login: id pengguna diambil dari header, supaya bisa menguji 2 pengguna
+  mini.use((req, res, next) => { req.user = { user_id: req.get('x-user') }; next() })
+  mini.use(rateLimit({ windowMs: 60_000, max: 2, message: 'terlalu banyak' }))
+  mini.get('/', (req, res) => res.json({ ok: true }))
+  const s = mini.listen(0)
+  await new Promise((r) => s.once('listening', r))
+  const hit = (user) => fetch(`http://127.0.0.1:${s.address().port}/`, { headers: { 'x-user': user } })
+  assert.equal((await hit('1')).status, 200)
+  assert.equal((await hit('1')).status, 200)
+  assert.equal((await hit('1')).status, 429)
+  assert.equal((await hit('2')).status, 200)
+  s.close()
+})
+
+test('Generate resep dibatasi per pengguna: terlalu sering dijawab 429', async () => {
+  let status = 0
+  for (let i = 0; i < 20 && status !== 429; i++) {
+    status = (await api('POST', '/api/recipes/generate', { token: tokenUser2, body: { ingredients: ['Telur Ayam'] } })).status
+  }
+  assert.equal(status, 429)
+})
+
+test('Login dibatasi per IP: percobaan berulang akhirnya dijawab 429', async () => {
+  let status = 0
+  for (let i = 0; i < 40 && status !== 429; i++) {
+    status = (await api('POST', '/api/auth/login', { body: { email: emailTest, password: `salah-${i}` } })).status
+  }
+  assert.equal(status, 429)
+})

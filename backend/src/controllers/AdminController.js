@@ -10,6 +10,10 @@ function ingredientError(nama, kategori) {
   return ''
 }
 
+// Input harus string sungguhan (String({}) menghasilkan "[object Object]" yang lolos cek panjang)
+const asText = (v) => (typeof v === 'string' ? v.trim() : '')
+const kategoriDari = (v) => (v === undefined || v === null || v === '' ? 'Lainnya' : asText(v))
+
 // Pastikan :id dari URL adalah angka (kalau bukan, query bisa error)
 function idError(res, id) {
   if (Number.isInteger(id)) return false
@@ -27,8 +31,8 @@ export async function listIngredients(req, res) {
 
 // POST /api/admin/ingredients   body: { nama_bahan, kategori }
 export async function createIngredient(req, res) {
-  const nama = String(req.body.nama_bahan || '').trim()
-  const kategori = String(req.body.kategori || 'Lainnya').trim()
+  const nama = asText(req.body.nama_bahan)
+  const kategori = kategoriDari(req.body.kategori)
   const error = ingredientError(nama, kategori)
   if (error) return res.status(400).json({ message: error })
 
@@ -43,8 +47,8 @@ export async function createIngredient(req, res) {
 export async function updateIngredient(req, res) {
   const id = Number(req.params.id)
   if (idError(res, id)) return
-  const nama = String(req.body.nama_bahan || '').trim()
-  const kategori = String(req.body.kategori || 'Lainnya').trim()
+  const nama = asText(req.body.nama_bahan)
+  const kategori = kategoriDari(req.body.kategori)
   const error = ingredientError(nama, kategori)
   if (error) return res.status(400).json({ message: error })
 

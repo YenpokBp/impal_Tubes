@@ -1,43 +1,60 @@
 # Backend Smart Recipe Generator
 
-Express + MySQL untuk autentikasi, pengelolaan resep, bahan makanan, dan integrasi Cloudflare Workers AI.
+REST API memakai Node.js + Express 5 + MySQL. Menangani autentikasi (email-password dan Google), RBAC User/Admin,
+master bahan, riwayat resep, dan pemanggilan Cloudflare Workers AI.
+
+Panduan lengkap (database, Google Client ID, Cloudflare, daftar endpoint) ada di [README utama](../README.md).
 
 ## Menjalankan
 
-1. Pastikan MySQL aktif dan database `smart_recipe_db` sudah dibuat sesuai panduan database di README utama.
-2. Dari folder `backend/`, jalankan:
-   ```bash
-   npm install
-   ```
-3. Salin `.env.example` menjadi `.env`, lalu isi konfigurasi database, `JWT_SECRET`, Google OAuth (jika memakai Google Login), serta Cloudflare Workers AI:
-   ```env
-   CLOUDFLARE_ACCOUNT_ID=
-   CLOUDFLARE_API_TOKEN=
-   CLOUDFLARE_MODEL=@cf/meta/llama-3.3-70b-instruct-fp8-fast
-   ```
-4. Jalankan backend:
-   ```bash
-   npm run dev
-   ```
+```bash
+cd backend
+npm install
+cp .env.example .env     # lalu isi nilainya (Windows: copy .env.example .env)
+npm run seed:admin       # membuat akun Admin dari ADMIN_EMAIL / ADMIN_PASSWORD
+npm run dev              # http://localhost:5000
+```
 
-Jangan memasukkan `.env` atau API Token ke Git maupun frontend.
+Isi `.env` yang wajib: koneksi MySQL (`DB_*`), `JWT_SECRET` (minimal 32 karakter), dan untuk fitur AI:
 
-## Script yang tersedia
+```env
+CLOUDFLARE_ACCOUNT_ID=
+CLOUDFLARE_API_TOKEN=
+CLOUDFLARE_MODEL=@cf/meta/llama-3.3-70b-instruct-fp8-fast
+```
 
-- `npm start`: menjalankan backend.
-- `npm run dev`: menjalankan backend dalam mode watch.
-- `npm run seed:admin`: membuat akun admin sesuai konfigurasi yang didukung script.
-- `npm test`: menjalankan pengujian backend.
+`GOOGLE_CLIENT_ID` diisi jika memakai login Google. Jangan memasukkan `.env` atau API token ke Git maupun frontend.
 
-Untuk penyesuaian database lama, gunakan migration utama:
-`database/migrations/001_sesuaikan_dengan_skpl.sql`.
+## Script
 
-## Endpoint utama
-
-| Method | Path |
+| Perintah | Fungsi |
 |---|---|
-| POST | `/api/auth/register` |
-| POST | `/api/auth/login` |
-| POST | `/api/auth/google` |
-| GET | `/api/auth/me` |
-| GET | `/api/health` |
+| `npm start` | menjalankan backend |
+| `npm run dev` | menjalankan backend, restart otomatis saat kode berubah |
+| `npm run seed:admin` | membuat akun Admin (satu-satunya cara membuat Admin) |
+| `npm test` | menjalankan 46 tes otomatis (butuh database uji, lihat README utama bagian Pengujian) |
+
+Perubahan struktur database ada di folder `database/` (bukan di backend):
+`schema.sql` untuk instalasi baru, `migrations/001_sesuaikan_dengan_skpl.sql` untuk upgrade database lama.
+
+## Struktur kode (MVC)
+
+```text
+server.js              titik awal: cek JWT_SECRET lalu menjalankan server
+src/app.js             menyusun middleware umum, route, dan penanganan error
+src/routes/            URL -> controller (+ middleware yang melindunginya)
+src/middlewares/       authMiddleware, adminMiddleware, rateLimiter, securityHeaders
+src/controllers/       logika: validasi dan keputusan
+src/models/            query SQL ke MySQL
+src/services/          cloudflareService: prompt, panggil Cloudflare Workers AI, validasi JSON hasil AI
+src/utils/validators.js   aturan validasi nama, email, password
+src/config/            koneksi database, pilihan diet & alergi
+```
+
+## Yang dilindungi di backend
+
+* Password di-hash bcrypt; token JWT hanya berisi `id`, sedangkan role & status akun dibaca dari database di setiap request.
+* Route Admin dilindungi `authMiddleware` + `adminMiddleware`; riwayat resep selalu difilter dengan `user_id`.
+* Login dibatasi 20 percobaan / 15 menit / IP; generate resep dibatasi 15 kali / 10 menit / pengguna.
+* Hasil AI divalidasi bentuk JSON-nya sebelum disimpan; penyimpanan resep memakai transaksi database.
+* API token Cloudflare hanya ada di `.env` backend. Kegagalan atau timeout layanan AI dijawab 502 dengan pesan jelas.
